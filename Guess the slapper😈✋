@@ -1,0 +1,529 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+
+-- Modern Color Palette
+local COLORS = {
+	Background = Color3.fromRGB(30, 30, 40),
+	TitleBar = Color3.fromRGB(40, 40, 55),
+	AccentPurple = Color3.fromRGB(120, 60, 255),
+	Text = Color3.fromRGB(255, 255, 255),
+	
+	SlapNormal = Color3.fromRGB(235, 64, 52),
+	SlapHover = Color3.fromRGB(255, 84, 72),
+	
+	GuessNormal = Color3.fromRGB(41, 128, 235),
+	GuessHover = Color3.fromRGB(61, 148, 255),
+	
+	Border = Color3.fromRGB(80, 80, 100),
+	Shadow = Color3.fromRGB(0, 0, 0)
+}
+
+-- State
+local isDragging = false
+local dragOffset = Vector2.new(0, 0)
+local isMinimized = false
+local isSlapCooldown = false
+local isGuessCooldown = false
+local activeTouchInput = nil
+
+-- Percent values
+local percentOptions = {0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95, 100}
+local currentPercentIndex = 1
+
+--------------------------------------------------------------
+-- Helper Function for Smooth Tweens
+--------------------------------------------------------------
+local function smoothTween(object, properties, duration)
+	duration = duration or 0.2
+	local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	local tween = TweenService:Create(object, tweenInfo, properties)
+	tween:Play()
+	return tween
+end
+
+--------------------------------------------------------------
+-- ScreenGui
+--------------------------------------------------------------
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "VoidRushPanel"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = player.PlayerGui
+
+--------------------------------------------------------------
+-- Main Panel Container (200x140 - Much Shorter)
+--------------------------------------------------------------
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.Size = UDim2.new(0, 200, 0, 140)
+panel.Position = UDim2.new(0.5, -100, 0.5, -70)
+panel.BackgroundColor3 = COLORS.Background
+panel.BorderSizePixel = 0
+panel.ClipsDescendants = false
+panel.Parent = screenGui
+
+-- Panel shadow
+local panelShadow = Instance.new("ImageLabel")
+panelShadow.Name = "Shadow"
+panelShadow.BackgroundTransparency = 1
+panelShadow.Position = UDim2.new(0, -15, 0, -15)
+panelShadow.Size = UDim2.new(1, 30, 1, 30)
+panelShadow.ZIndex = 0
+panelShadow.Image = "rbxasset://textures/ui/GuiImagePlaceholder.png"
+panelShadow.ImageColor3 = COLORS.Shadow
+panelShadow.ImageTransparency = 1
+panelShadow.ScaleType = Enum.ScaleType.Slice
+panelShadow.SliceCenter = Rect.new(10, 10, 118, 118)
+panelShadow.Parent = panel
+
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 10)
+panelCorner.Parent = panel
+
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = COLORS.Border
+panelStroke.Thickness = 1.5
+panelStroke.Transparency = 0.5
+panelStroke.Parent = panel
+
+--------------------------------------------------------------
+-- Title Bar (No Accent Line)
+--------------------------------------------------------------
+local titleBar = Instance.new("Frame")
+titleBar.Name = "TitleBar"
+titleBar.Size = UDim2.new(1, 0, 0, 32)
+titleBar.Position = UDim2.new(0, 0, 0, 0)
+titleBar.BackgroundColor3 = COLORS.TitleBar
+titleBar.BorderSizePixel = 0
+titleBar.Parent = panel
+
+local titleBarCorner = Instance.new("UICorner")
+titleBarCorner.CornerRadius = UDim.new(0, 10)
+titleBarCorner.Parent = titleBar
+
+-- Title Label with icon
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Name = "TitleLabel"
+titleLabel.Size = UDim2.new(1, -85, 1, 0)
+titleLabel.Position = UDim2.new(0, 10, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "⚡ VoidRush"
+titleLabel.TextColor3 = COLORS.Text
+titleLabel.TextSize = 14
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = titleBar
+
+--------------------------------------------------------------
+-- Percent Button
+--------------------------------------------------------------
+local percentBtn = Instance.new("TextButton")
+percentBtn.Name = "PercentBtn"
+percentBtn.Size = UDim2.new(0, 32, 0, 22)
+percentBtn.Position = UDim2.new(1, -83, 0, 5)
+percentBtn.BackgroundColor3 = Color3.fromRGB(80, 50, 150)
+percentBtn.BorderSizePixel = 0
+percentBtn.Text = percentOptions[currentPercentIndex] .. "%"
+percentBtn.TextColor3 = COLORS.Text
+percentBtn.TextSize = 12
+percentBtn.Font = Enum.Font.GothamBold
+percentBtn.AutoButtonColor = false
+percentBtn.Parent = titleBar
+
+local percentCorner = Instance.new("UICorner")
+percentCorner.CornerRadius = UDim.new(0, 6)
+percentCorner.Parent = percentBtn
+
+local percentStroke = Instance.new("UIStroke")
+percentStroke.Color = Color3.fromRGB(100, 70, 180)
+percentStroke.Thickness = 1
+percentStroke.Transparency = 0.6
+percentStroke.Parent = percentBtn
+
+--------------------------------------------------------------
+-- Close Button
+--------------------------------------------------------------
+local closeBtn = Instance.new("TextButton")
+closeBtn.Name = "CloseBtn"
+closeBtn.Size = UDim2.new(0, 22, 0, 22)
+closeBtn.Position = UDim2.new(1, -55, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+closeBtn.BorderSizePixel = 0
+closeBtn.Text = "×"
+closeBtn.TextColor3 = COLORS.Text
+closeBtn.TextSize = 18
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.AutoButtonColor = false
+closeBtn.Parent = titleBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
+local closeStroke = Instance.new("UIStroke")
+closeStroke.Color = Color3.fromRGB(180, 30, 30)
+closeStroke.Thickness = 1
+closeStroke.Transparency = 0.6
+closeStroke.Parent = closeBtn
+
+--------------------------------------------------------------
+-- Minimize Button
+--------------------------------------------------------------
+local minimizeBtn = Instance.new("TextButton")
+minimizeBtn.Name = "MinimizeBtn"
+minimizeBtn.Size = UDim2.new(0, 22, 0, 22)
+minimizeBtn.Position = UDim2.new(1, -27, 0, 5)
+minimizeBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+minimizeBtn.BorderSizePixel = 0
+minimizeBtn.Text = "─"
+minimizeBtn.TextColor3 = COLORS.Text
+minimizeBtn.TextSize = 14
+minimizeBtn.Font = Enum.Font.GothamBold
+minimizeBtn.AutoButtonColor = false
+minimizeBtn.Parent = titleBar
+
+local minCorner = Instance.new("UICorner")
+minCorner.CornerRadius = UDim.new(0, 6)
+minCorner.Parent = minimizeBtn
+
+local minStroke = Instance.new("UIStroke")
+minStroke.Color = COLORS.Border
+minStroke.Thickness = 1
+minStroke.Transparency = 0.6
+minStroke.Parent = minimizeBtn
+
+--------------------------------------------------------------
+-- Buttons Container
+--------------------------------------------------------------
+local buttonsContainer = Instance.new("Frame")
+buttonsContainer.Name = "ButtonsContainer"
+buttonsContainer.Size = UDim2.new(1, -20, 1, -42)
+buttonsContainer.Position = UDim2.new(0, 10, 0, 37)
+buttonsContainer.BackgroundTransparency = 1
+buttonsContainer.Parent = panel
+
+--------------------------------------------------------------
+-- Slap Button
+--------------------------------------------------------------
+local slapBtn = Instance.new("TextButton")
+slapBtn.Name = "SlapBtn"
+slapBtn.Size = UDim2.new(1, 0, 0, 42)
+slapBtn.Position = UDim2.new(0, 0, 0, 0)
+slapBtn.BackgroundColor3 = COLORS.SlapNormal
+slapBtn.BorderSizePixel = 0
+slapBtn.Text = "😈 SLAP ✋"
+slapBtn.TextColor3 = COLORS.Text
+slapBtn.TextSize = 14
+slapBtn.Font = Enum.Font.GothamBold
+slapBtn.AutoButtonColor = false
+slapBtn.Parent = buttonsContainer
+
+local slapCorner = Instance.new("UICorner")
+slapCorner.CornerRadius = UDim.new(0, 8)
+slapCorner.Parent = slapBtn
+
+local slapGradient = Instance.new("UIGradient")
+slapGradient.Color = ColorSequence.new{
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 84, 72)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(235, 64, 52))
+}
+slapGradient.Rotation = 90
+slapGradient.Parent = slapBtn
+
+local slapStroke = Instance.new("UIStroke")
+slapStroke.Color = Color3.fromRGB(200, 50, 40)
+slapStroke.Thickness = 1.5
+slapStroke.Transparency = 0.3
+slapStroke.Parent = slapBtn
+
+--------------------------------------------------------------
+-- Guess Button
+--------------------------------------------------------------
+local guessBtn = Instance.new("TextButton")
+guessBtn.Name = "GuessBtn"
+guessBtn.Size = UDim2.new(1, 0, 0, 42)
+guessBtn.Position = UDim2.new(0, 0, 0, 49)
+guessBtn.BackgroundColor3 = COLORS.GuessNormal
+guessBtn.BorderSizePixel = 0
+guessBtn.Text = "🎯 Guess Attacker"
+guessBtn.TextColor3 = COLORS.Text
+guessBtn.TextSize = 13
+guessBtn.Font = Enum.Font.GothamBold
+guessBtn.AutoButtonColor = false
+guessBtn.Parent = buttonsContainer
+
+local guessCorner = Instance.new("UICorner")
+guessCorner.CornerRadius = UDim.new(0, 8)
+guessCorner.Parent = guessBtn
+
+local guessGradient = Instance.new("UIGradient")
+guessGradient.Color = ColorSequence.new{
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(61, 148, 255)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(41, 128, 235))
+}
+guessGradient.Rotation = 90
+guessGradient.Parent = guessBtn
+
+local guessStroke = Instance.new("UIStroke")
+guessStroke.Color = Color3.fromRGB(30, 100, 200)
+guessStroke.Thickness = 1.5
+guessStroke.Transparency = 0.3
+guessStroke.Parent = guessBtn
+
+--------------------------------------------------------------
+-- Functions
+--------------------------------------------------------------
+
+-- Fire slap with percent (FIXED!)
+local function fireSlap()
+	if isSlapCooldown then return end
+	isSlapCooldown = true
+
+	-- Get the current percent value (already in decimal form)
+	local damageAmount = percentOptions[currentPercentIndex]
+	
+	-- Send the damage amount to the server
+	local args = { damageAmount }
+	game:GetService("ReplicatedStorage"):WaitForChild("events"):WaitForChild("SendSlap"):FireServer(unpack(args))
+	
+	print("[Slap] Sent damage:", damageAmount)
+
+	-- Button animation
+	smoothTween(slapBtn, {BackgroundColor3 = Color3.fromRGB(255, 120, 110)}, 0.1)
+	slapBtn.Text = "💥 SLAPPED!"
+	
+	-- Scale pulse effect
+	smoothTween(slapBtn, {Size = UDim2.new(1, 3, 0, 44)}, 0.1)
+	task.wait(0.1)
+	smoothTween(slapBtn, {Size = UDim2.new(1, 0, 0, 42)}, 0.1)
+
+	task.delay(0.3, function()
+		smoothTween(slapBtn, {BackgroundColor3 = COLORS.SlapNormal}, 0.2)
+		slapBtn.Text = "😈 SLAP ✋"
+		isSlapCooldown = false
+	end)
+end
+
+-- Fire guess for a single player name
+local function fireGuess(name)
+	local args = { name }
+	game:GetService("ReplicatedStorage"):WaitForChild("events"):WaitForChild("Guess"):FireServer(unpack(args))
+	print("[Guess] Guessed player:", name)
+end
+
+-- Cycle percent
+local function cyclePercent()
+	currentPercentIndex = currentPercentIndex + 1
+	if currentPercentIndex > #percentOptions then
+		currentPercentIndex = 1
+	end
+	percentBtn.Text = percentOptions[currentPercentIndex] .. "%"
+	
+	-- Flash animation
+	smoothTween(percentBtn, {BackgroundColor3 = Color3.fromRGB(120, 80, 200)}, 0.1)
+	task.delay(0.2, function()
+		smoothTween(percentBtn, {BackgroundColor3 = Color3.fromRGB(80, 50, 150)}, 0.2)
+	end)
+end
+
+-- Close GUI
+local function closeGUI()
+	smoothTween(panel, {Size = UDim2.new(0, 0, 0, 0)}, 0.3)
+	task.delay(0.3, function()
+		screenGui:Destroy()
+	end)
+end
+
+-- Minimize with animation
+local function setMinimized(minimized)
+	isMinimized = minimized
+	if isMinimized then
+		smoothTween(panel, {Size = UDim2.new(0, 200, 0, 32)}, 0.3)
+		buttonsContainer.Visible = false
+		minimizeBtn.Text = "+"
+	else
+		smoothTween(panel, {Size = UDim2.new(0, 200, 0, 140)}, 0.3)
+		buttonsContainer.Visible = true
+		minimizeBtn.Text = "─"
+	end
+end
+
+--------------------------------------------------------------
+-- Find closest player (likely the attacker)
+--------------------------------------------------------------
+local function findClosestPlayer()
+	if not character or not character:FindFirstChild("HumanoidRootPart") then
+		return nil
+	end
+	
+	local myPos = character.HumanoidRootPart.Position
+	local closestPlayer = nil
+	local closestDist = 15
+
+	for _, otherPlayer in ipairs(Players:GetPlayers()) do
+		if otherPlayer ~= player and otherPlayer.Character then
+			local otherRoot = otherPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if otherRoot then
+				local dist = (myPos - otherRoot.Position).Magnitude
+				if dist < closestDist then
+					closestDist = dist
+					closestPlayer = otherPlayer
+				end
+			end
+		end
+	end
+
+	return closestPlayer
+end
+
+-- Handle character respawn
+player.CharacterAdded:Connect(function(newChar)
+	character = newChar
+	humanoid = newChar:WaitForChild("Humanoid")
+end)
+
+--------------------------------------------------------------
+-- Button Hover Effects
+--------------------------------------------------------------
+slapBtn.MouseEnter:Connect(function()
+	if not isSlapCooldown then
+		smoothTween(slapBtn, {BackgroundColor3 = COLORS.SlapHover}, 0.2)
+		smoothTween(slapBtn, {Size = UDim2.new(1, 2, 0, 42)}, 0.2)
+	end
+end)
+
+slapBtn.MouseLeave:Connect(function()
+	if not isSlapCooldown then
+		smoothTween(slapBtn, {BackgroundColor3 = COLORS.SlapNormal}, 0.2)
+		smoothTween(slapBtn, {Size = UDim2.new(1, 0, 0, 42)}, 0.2)
+	end
+end)
+
+guessBtn.MouseEnter:Connect(function()
+	if not isGuessCooldown then
+		smoothTween(guessBtn, {BackgroundColor3 = COLORS.GuessHover}, 0.2)
+		smoothTween(guessBtn, {Size = UDim2.new(1, 2, 0, 42)}, 0.2)
+	end
+end)
+
+guessBtn.MouseLeave:Connect(function()
+	if not isGuessCooldown then
+		smoothTween(guessBtn, {BackgroundColor3 = COLORS.GuessNormal}, 0.2)
+		smoothTween(guessBtn, {Size = UDim2.new(1, 0, 0, 42)}, 0.2)
+	end
+end)
+
+percentBtn.MouseEnter:Connect(function()
+	smoothTween(percentBtn, {BackgroundColor3 = Color3.fromRGB(100, 70, 170)}, 0.2)
+end)
+
+percentBtn.MouseLeave:Connect(function()
+	smoothTween(percentBtn, {BackgroundColor3 = Color3.fromRGB(80, 50, 150)}, 0.2)
+end)
+
+closeBtn.MouseEnter:Connect(function()
+	smoothTween(closeBtn, {BackgroundColor3 = Color3.fromRGB(230, 70, 70)}, 0.2)
+end)
+
+closeBtn.MouseLeave:Connect(function()
+	smoothTween(closeBtn, {BackgroundColor3 = Color3.fromRGB(200, 50, 50)}, 0.2)
+end)
+
+minimizeBtn.MouseEnter:Connect(function()
+	smoothTween(minimizeBtn, {BackgroundColor3 = Color3.fromRGB(70, 70, 85)}, 0.2)
+end)
+
+minimizeBtn.MouseLeave:Connect(function()
+	smoothTween(minimizeBtn, {BackgroundColor3 = Color3.fromRGB(50, 50, 65)}, 0.2)
+end)
+
+--------------------------------------------------------------
+-- Button Connections
+--------------------------------------------------------------
+
+-- Manual Slap
+slapBtn.Activated:Connect(function()
+	fireSlap()
+end)
+
+-- Manual Guess with 2 second cooldown
+guessBtn.Activated:Connect(function()
+	if isGuessCooldown then
+		guessBtn.Text = "⏱️ Wait..."
+		return
+	end
+	
+	isGuessCooldown = true
+	
+	local attacker = findClosestPlayer()
+	if attacker then
+		fireGuess(attacker.Name)
+		smoothTween(guessBtn, {BackgroundColor3 = Color3.fromRGB(80, 200, 120)}, 0.2)
+		guessBtn.Text = "✅ " .. attacker.Name
+		
+		task.delay(2, function()
+			smoothTween(guessBtn, {BackgroundColor3 = COLORS.GuessNormal}, 0.2)
+			guessBtn.Text = "🎯 Guess Attacker"
+			isGuessCooldown = false
+		end)
+	else
+		smoothTween(guessBtn, {BackgroundColor3 = Color3.fromRGB(200, 100, 50)}, 0.2)
+		guessBtn.Text = "❌ No one nearby"
+		task.delay(2, function()
+			smoothTween(guessBtn, {BackgroundColor3 = COLORS.GuessNormal}, 0.2)
+			guessBtn.Text = "🎯 Guess Attacker"
+			isGuessCooldown = false
+		end)
+	end
+end)
+
+-- Percent button cycles through values
+percentBtn.Activated:Connect(function()
+	cyclePercent()
+end)
+
+-- Close button
+closeBtn.Activated:Connect(function()
+	closeGUI()
+end)
+
+-- Minimize
+minimizeBtn.Activated:Connect(function()
+	setMinimized(not isMinimized)
+end)
+
+--------------------------------------------------------------
+-- Dragging System
+--------------------------------------------------------------
+titleBar.InputBegan:Connect(function(input, gameProcessed)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		activeTouchInput = input
+		isDragging = true
+		local pos = input.Position
+		local panelPos = panel.AbsolutePosition
+		dragOffset = Vector2.new(pos.X - panelPos.X, pos.Y - panelPos.Y)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input == activeTouchInput then
+		isDragging = false
+		activeTouchInput = nil
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if isDragging and activeTouchInput then
+		local pos = activeTouchInput.Position
+		panel.Position = UDim2.new(0, pos.X - dragOffset.X, 0, pos.Y - dragOffset.Y)
+	end
+end)
+
+print("✨ [VoidRush] GUI with Percent Selector Loaded!")
+print("Current Percent: " .. percentOptions[currentPercentIndex])
